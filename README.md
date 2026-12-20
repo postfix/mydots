@@ -84,7 +84,7 @@ Mouse support and vi copy mode are enabled.
 Ctrl-click resolves relative paths from the pane's working directory and,
 when the path is not there, from the root of its git repository, so a path
 such as `doc/report.md` in an agent's message opens from any subdirectory.
-Clicking a directory opens it in lf. It recognizes plain paths, supported Markdown and HTML URLs, and OSC 8 hyperlinks.
+Clicking a directory opens it in lf. It recognizes plain paths, web URLs (Markdown in Glow, any other page as HTML), and OSC 8 hyperlinks.
 For search or compiler output such as `src/main.rs:42:7`, Vim jumps to the
 specified line and column.
 

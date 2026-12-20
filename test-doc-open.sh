@@ -46,6 +46,10 @@ click_sixel "$sandbox/b6bin" "$sandbox/b6home"
 check "HTML, Sixel, brow6el installed: brow6el" '[[ $out == *new-window*brow6el* && $out != *w3m* ]]'
 click_sixel "$sandbox/nobin" "$sandbox/nohome"
 check "HTML, Sixel, no brow6el: w3m with -sixel"  '[[ $out == *new-window*"IMG=-sixel"*w3m* && $out != *brow6el* ]]'
+click "$p" "see https://community.openai.com/c/codex/37 for more" https://community.openai.com/c/codex/37
+check "web page with no .html: w3m"             '[[ $out == *new-window*"DOC=https://community.openai.com/c/codex/37"*w3m* ]]'
+click "$p" "get ftp://example.org/pub/x now" ftp://example.org/pub/x
+check "other URL scheme: nothing opened"        '[[ $out != *popup* && $out != *new-window* ]]'
 click "$p" "see missing.md" missing.md
 check "missing Markdown: says so"               '[[ $out == *display-message*"no such file"* ]]'
 

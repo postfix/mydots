@@ -599,7 +599,10 @@ set -g @continuum-save-interval '15'
 #   case $target in
 #     *.md | *.markdown | http*://*.md[?#]*) viewer=glow ;;
 #     *.html | *.htm | http*://*.html[?#]* | http*://*.htm[?#]*) viewer=w3m ;;
-#     '' | *://*) return ;;
+#     '') return ;;
+#     # any other web page is HTML too: brow6el or w3m, as below
+#     http://* | https://*) viewer=w3m ;;
+#     *://*) return ;;
 #     *) viewer=vim ;;
 #   esac
 #   case $target in
