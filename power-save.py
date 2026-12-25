@@ -16,6 +16,7 @@ SYS = Path('/sys')
 PROC = Path('/proc')
 DEV = Path('/dev')
 STATE = Path('/run/pc-power-saving/state.json')
+LOGS = Path('/run')
 CPU = SYS / 'devices/system/cpu'
 GPU = '0000:03:00.0'
 PRIMARY = '0000:01:00.0'
@@ -316,6 +317,25 @@ def status():
     print('Automatic suspend is not changed. Settings reset on reboot.')
 
 
+def request(actions):
+    """Ask systemd to run the actions as root, and show what they printed."""
+    failed = False
+    for action in actions:
+        log = LOGS / f'power-save-{action}.log'
+        before = log.stat().st_mtime_ns if log.exists() else None
+        result = subprocess.run(['systemctl', 'start', f'power-save@{action}.service'],
+                                capture_output=True, text=True)
+        failed = failed or result.returncode != 0
+        stream = sys.stderr if result.returncode else sys.stdout
+        if log.exists() and log.stat().st_mtime_ns != before:
+            print(log.read_text(), end='', file=stream)
+        elif result.returncode:
+            print(f'{result.stderr}ERROR: {action} did not run. Check that you are in the power group '
+                  'and that it is installed (sudo ./install-power-save.sh).',
+                  file=stream)
+    return int(failed)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     profiles = ('perf', 'balanced', 'save')
@@ -333,7 +353,7 @@ def main():
         status()
         return 0
     if os.geteuid() != 0:
-        parser.error('Run changes with sudo; status does not require root.')
+        return request([args.command, *([args.gpu] if args.gpu else [])])
     os.umask(0o077)
     STATE.parent.mkdir(mode=0o700, exist_ok=True)
     check_state_path(STATE.parent, directory=True)

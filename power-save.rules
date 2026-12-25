@@ -1,0 +1,19 @@
+// Members of the power group may start the power-save actions without a
+// password. Everyone else is refused; root does not need this rule.
+polkit.addRule(function(action, subject) {
+    var unit = action.lookup("unit") || "";
+    if (action.id !== "org.freedesktop.systemd1.manage-units" || unit.indexOf("power-save@") !== 0) {
+        return polkit.Result.NOT_HANDLED;
+    }
+    // Not subject.isInGroup(): it uses the groups the calling process got at login,
+    // so adding or removing a user would only take effect after a new login.
+    var groups = polkit.spawn(["/usr/bin/id", "-nG", "--", subject.user]).trim().split(" ");
+    if (groups.indexOf("power") < 0) {
+        return polkit.Result.NO;
+    }
+    if (action.lookup("verb") === "start" &&
+        /^power-save@(perf|balanced|save|detach|attach)\.service$/.test(unit)) {
+        return polkit.Result.YES;
+    }
+    return polkit.Result.NOT_HANDLED;
+});

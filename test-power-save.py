@@ -1,9 +1,13 @@
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
+import os
 from pathlib import Path
+import re
 import runpy
+import shutil
 import stat
+import subprocess
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -125,6 +129,92 @@ class PowerSaveTest(unittest.TestCase):
                                  detach_gpu=lambda _: calls.append('detach'))):
                     self.scope['main']()
                     self.assertEqual(calls, expected)
+
+    def request(self, argv, results):
+        # Run main as a normal user. results: per unit, (systemctl exit code, text the service logs or None).
+        log = self.root / 'run'
+        log.mkdir(exist_ok=True)
+        (log / 'power-save-save.log').write_text('old run\n')
+        os.utime(log / 'power-save-save.log', (1, 1))
+        started = []
+
+        def systemctl(args, **_):
+            self.assertEqual(args[:2], ['systemctl', 'start'])
+            name = re.fullmatch(r'power-save@(\w+)\.service', args[2])[1]
+            started.append(name)
+            code, text = results[name]
+            if text is not None:
+                (log / f'power-save-{name}.log').write_text(text)
+            return SimpleNamespace(returncode=code, stdout='', stderr='systemctl says no\n' if code else '')
+        out, err = io.StringIO(), io.StringIO()
+        with (patch('sys.argv', [str(SCRIPT), *argv]), patch('os.geteuid', return_value=1000),
+              patch.dict('os.environ'), patch.dict(self.scope, LOGS=log),
+              patch('subprocess.run', systemctl), redirect_stdout(out), redirect_stderr(err)):
+            code = self.scope['main']()
+        return code, started, out.getvalue(), err.getvalue()
+
+    def test_a_normal_user_starts_the_service_and_sees_its_output(self):
+        self.assertEqual(self.request(['save'], {'save': (0, 'CPU done\n')}), (0, ['save'], 'CPU done\n', ''))
+        self.assertEqual(self.request(['perf', '-d'], {'perf': (0, 'a\n'), 'detach': (0, 'b\n')}),
+                         (0, ['perf', 'detach'], 'a\nb\n', ''))
+
+    def test_a_failed_service_shows_the_script_error(self):
+        code, _, out, err = self.request(['detach'], {'detach': (1, 'ERROR: has clients\n')})
+        self.assertEqual((code, out, err), (1, '', 'ERROR: has clients\n'))
+
+    def test_a_service_that_never_ran_does_not_show_an_old_log(self):
+        code, _, out, err = self.request(['save'], {'save': (5, None)})
+        self.assertEqual((code, out), (1, ''))
+        self.assertIn('systemctl says no', err)
+        self.assertIn('install-power-save.sh', err)
+        self.assertIn('power group', err)
+        self.assertNotIn('old run', err)
+
+    @unittest.skipUnless(shutil.which('node'), 'node runs the polkit rule')
+    def test_polkit_rule_lets_only_the_group_start_the_five_actions(self):
+        rule = SCRIPT.with_name('power-save.rules').read_text()
+        units = 'org.freedesktop.systemd1.manage-units'
+        member, admin = ['power'], ['sudo', 'powerdev', 'not-power']
+        actions = ('perf', 'balanced', 'save', 'detach', 'attach')
+        unit = 'power-save@save.service'
+        cases = [
+            *(([units, f'power-save@{a}.service', 'start', member], 'yes') for a in actions),
+            # Outside the group: refused, with no password prompt, even for an administrator.
+            *(([units, f'power-save@{a}.service', 'start', admin], 'no') for a in actions),
+            ([units, unit, 'start', []], 'no'),
+            ([units, unit, 'restart', admin], 'no'),
+            # Not covered by the rule: the system default (administrator password) applies.
+            ([units, unit, 'stop', member], None),
+            ([units, 'power-save@status.service', 'start', member], None),
+            ([units, 'power-save@save -a.service', 'start', member], None),
+            ([units, unit + '\nx', 'start', member], None),
+            ([units, 'xpower-save@save.service', 'start', member], None),
+            ([units, 'ssh.service', 'start', member], None),
+            ([units, 'ssh.service', 'start', admin], None),
+            ([units, None, None, member], None),
+            (['org.freedesktop.systemd1.manage-unit-files', unit, 'start', member], None),
+        ]
+        code = """let f, now; const polkit = {addRule: g => { f = g; }, Result: {YES: 'yes', NO: 'no'}, spawn: argv => {
+  if (argv.join(' ') !== '/usr/bin/id -nG -- alice') throw new Error('unexpected ' + argv);
+  return ['alice', ...now].join(' ') + '\\n'; }};
+%s
+// Groups come from the account as it is now; those of the calling process date from its login.
+console.log(JSON.stringify(%s.map(([id, unit, verb, groups]) => { now = groups; return f(
+  {id, lookup: k => ({unit, verb})[k] ?? undefined},
+  {user: 'alice', isInGroup: g => !groups.includes(g)}) ?? null; })));"""
+        run = subprocess.run(['node', '-e', code % (rule, json.dumps([c for c, _ in cases]))],
+                             capture_output=True, text=True, check=True)
+        for (case, expected), result in zip(cases, json.loads(run.stdout), strict=True):
+            with self.subTest(case=case):
+                self.assertEqual(result, expected)
+
+    def test_unit_file_is_valid(self):
+        unit = self.root / 'power-save@.service'
+        # The installed command may not exist on this machine yet, so check with this script in its place.
+        unit.write_text(SCRIPT.with_name('power-save@.service').read_text().replace('/usr/local/bin/power-save', str(SCRIPT)))
+        run = subprocess.run(['systemd-analyze', 'verify', '--man=no', str(self.root / 'power-save@save.service')],
+                             capture_output=True, text=True)
+        self.assertEqual((run.returncode, run.stderr), (0, ''))
 
     def make_cpu_tree(self):
         cpu = self.root / 'cpu'

@@ -1,0 +1,12 @@
+# Runs one power-save action as root. power-save.rules says who may start it.
+[Unit]
+Description=Power management: %i
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/power-save %i
+TimeoutStartSec=120
+# The power-save command shows this file: normal users cannot read the system journal.
+StandardOutput=truncate:/run/power-save-%i.log
+StandardError=inherit

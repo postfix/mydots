@@ -233,7 +233,9 @@ installer with an updated mydots checkout.
 
 ## Power profiles on warhammer
 
-Run [`power-save.py`](power-save.py) from the checkout. It targets the Linux
+Install [`power-save.py`](power-save.py) as the `power-save` command with
+`sudo ./install-power-save.sh`, and again after each change. It needs no sudo
+or password to run. It targets the Linux
 host `warhammer` (Ryzen 7950X3D and two RTX 3090s) with fixed PCI addresses.
 It uses Python 3, AMD P-State, systemd's `systemctl`,
 `powerprofilesctl` with power-profiles-daemon, and `nvidia-smi`.
@@ -242,16 +244,16 @@ enabled and an IOMMU group containing only the second GPU and its audio function
 
 | Command | Effect |
 | --- | --- |
-| `./power-save.py status` | Show the CPU profile and the second GPU's driver and runtime power state. |
-| `sudo ./power-save.py perf` | Apply the performance CPU profile and enable boost. |
-| `sudo ./power-save.py balanced` | Apply the balanced CPU profile and enable boost. |
-| `sudo ./power-save.py save` | Cap CPU frequency at 2 GHz, disable boost, and set the primary GPU to its minimum supported power limit. |
-| `sudo ./power-save.py detach` | Bind the second GPU and its audio function to VFIO for runtime power saving. |
-| `sudo ./power-save.py attach` | Restore the second GPU's saved driver bindings and runtime power policy. |
+| `power-save status` | Show the CPU profile and the second GPU's driver and runtime power state. |
+| `power-save perf` | Apply the performance CPU profile and enable boost. |
+| `power-save balanced` | Apply the balanced CPU profile and enable boost. |
+| `power-save save` | Cap CPU frequency at 2 GHz, disable boost, and set the primary GPU to its minimum supported power limit. |
+| `power-save detach` | Bind the second GPU and its audio function to VFIO for runtime power saving. |
+| `power-save attach` | Restore the second GPU's saved driver bindings and runtime power policy. |
 
 The profiles leave the second GPU as it is; use `detach` and `attach` to
 change it. To do both in one command, add `-d` to detach it or `-a` to
-reattach it, as in `sudo ./power-save.py save -d`. Both `perf` and `balanced` restore
+reattach it, as in `power-save save -d`. Both `perf` and `balanced` restore
 the primary GPU power limit saved by `save`.
 
 Run detach and attach during a maintenance window. Stop GPU, audio, and VFIO
@@ -260,12 +262,13 @@ The preflight checks for current clients at one point in time. Before
 detaching, disconnect monitors attached to the second GPU. If GNOME is
 using it, log out and run the command from a text console.
 
-Use the checkout with sudo only if everyone who can modify it is trusted as
-root. For delegated sudo access, install a root-owned copy by running
-`sudo install -o root -g root -m 0755 power-save.py /usr/local/sbin/power-save`
-from a trusted checkout. Point the sudo policy at that absolute path in a
-root-controlled directory. The executable uses `/usr/bin/python3` in
-isolated mode.
+Changes run as root in the `power-save@` systemd service, from a root-owned
+copy in `/usr/local/bin`. The polkit rule [`power-save.rules`](power-save.rules)
+lets members of the `power` group start those five actions and nothing
+else, and refuses everyone outside it. The installer creates the group and adds
+you; add or remove others with `sudo gpasswd -a USER power` or `-d`.
+Any program running as a member can therefore change the power profile.
+Avoid running the checkout itself with sudo: whatever can edit it gets root.
 
 A profile can change CPU settings even if a later GPU operation fails.
 Recovery state lives in the private, root-owned `/run/pc-power-saving/`
