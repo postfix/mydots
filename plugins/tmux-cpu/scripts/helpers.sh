@@ -116,8 +116,9 @@ get_cache_val() {
   timeout="${2:-2}"
   cache="$(get_tmp_dir)/$key"
   if [ -f "$cache" ]; then
+    # A first line that is not a recent time (failed write, clock change) must not keep the cache valid forever.
     awk -v cache="$(head -n1 "$cache")" -v timeout="$timeout" -v now="$(get_time)" \
-      'BEGIN {if (now - timeout < cache) exit 0; exit 1}' &&
+      'BEGIN {exit !(cache ~ /^[0-9]+([.][0-9]+)?$/ && now - timeout < cache && cache - timeout < now)}' &&
       tail -n+2 "$cache"
   fi
 }
