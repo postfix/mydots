@@ -3,7 +3,8 @@
 Dotfiles for tmux, Vim, Foot, Glow, w3m, brow6el, lf, and NeoMutt (Gmail), with tmux plugins for session
 restore and system stats. Inside tmux, Ctrl-click opens Markdown in Glow,
 HTML in brow6el (or w3m), and source files in Vim. `<prefix> f` or Ctrl-right-click opens
-the lf file manager in a popup.
+the lf file manager in a popup. `<prefix> v` starts a coding agent in its own
+[capsem VM](#capsem-vms).
 
 ## Install
 
@@ -28,7 +29,7 @@ your package manager. The script requires Bash and checks for `tmux`, `git`,
 | Cheat sheet and file opening | `less`, `glow`, `w3m`, `vim`, `file` |
 | Mail | `neomutt`, `secret-tool` (Debian `libsecret-tools`) for the Gmail app password |
 | File manager | `lf` (apt in Debian 13 and newer; otherwise see [lf installation](https://github.com/gokcehan/lf#installation)) |
-| capsem VMs (Linux) | [`capsem`](https://capsem.org), `bindfs` to mount the current folder |
+| capsem VMs | [`capsem`](https://docs.capsem.org/getting-started/installation/), installed separately; on Linux also `bindfs`, to mount the current folder |
 | Clipboard | `xsel` or `xclip` on X11, `wl-copy` on Wayland when available, `pbcopy` on macOS |
 | brow6el (Linux) | `bubblewrap`; to build: the `-dev` packages `brow6el-update` lists, `cmake`, `jq` |
 | Inline images | A Sixel-capable terminal, `img2sixel` (Debian `libsixel-bin`, Homebrew `libsixel`), and `chafa` for testing |
@@ -55,7 +56,8 @@ Use `DRY_RUN=true bash install.sh` to preview the install or
 | [`w3m/config`](w3m/config) | `~/.w3m/config` |
 | [`lf/lfrc`](lf/lfrc) | `$XDG_CONFIG_HOME/lf/lfrc` |
 | [`neomutt/neomuttrc`](neomutt/neomuttrc), [`neomutt/gmail.muttrc`](neomutt/gmail.muttrc), [`neomutt/mailcap`](neomutt/mailcap) | `$XDG_CONFIG_HOME/neomutt/` |
-| [`capsem/`](capsem/) | `~/.local/bin/`; `mount.conf` in `$XDG_CONFIG_HOME/systemd/user/capsem.service.d/` |
+| [`capsem/capsem-tmux`](capsem/capsem-tmux) | `~/.local/bin/` |
+| [`capsem/capsem-process-mount`](capsem/capsem-process-mount), [`capsem/mount.conf`](capsem/mount.conf) | `~/.local/bin/` and `$XDG_CONFIG_HOME/systemd/user/capsem.service.d/`, on Linux |
 | [`neomutt/account.muttrc.example`](neomutt/account.muttrc.example) | `$XDG_CONFIG_HOME/neomutt/accounts/1.muttrc`, only when missing; never overwritten |
 | [`brow6el/brow6el`](brow6el/brow6el), [`brow6el/brow6el-update`](brow6el/brow6el-update) | `~/.local/bin/` on Linux |
 | [`brow6el/brow6el-update.service`](brow6el/brow6el-update.service), [`.timer`](brow6el/brow6el-update.timer) | `$XDG_CONFIG_HOME/systemd/user/`, timer enabled, on Linux |
@@ -81,7 +83,7 @@ Mouse support and vi copy mode are enabled.
 | `-` / `_` | Split top/bottom or left/right |
 | `h`, `j`, `k`, `l` | Move between panes |
 | `Enter` / `]` | Enter copy mode / paste the latest tmux buffer |
-| `v` | Menu of [capsem](https://capsem.org) VMs: start an agent in its own VM, open or delete one |
+| `v` | Menu of [capsem VMs](#capsem-vms): start an agent in its own VM, open or delete one |
 | `e` / `r` | Edit `~/.tmux.conf.local` / reload the configuration |
 
 Ctrl-click resolves relative paths from the pane's working directory and,
@@ -97,25 +99,80 @@ rules from `~/.config/litty/litty.tmux` and runs
 shows `⚑`. The `⚇` mark indicates multiple attached clients and excludes
 litty's control-mode client.
 
-With capsem installed, `prefix v` opens each VM in its own window. `Alt-q`
-closes the view and leaves the VM running; `Alt-t` stops the VM and keeps its
-files. The status bar shows `vm:N` while N VMs run.
-
-On Linux, a new VM gets the current folder mounted live at `/workspace/FOLDER`, and the
-agent starts there. It works on your real files, without asking: it can change
-or delete anything in that folder, `.git` included, and nothing outside it.
-Deleting the VM keeps the folder. The home folder itself is refused. This needs
-`bindfs` (`sudo apt install bindfs`) and, once after installing,
-`systemctl --user daemon-reload && systemctl --user restart capsem`, which stops
-running VMs. capsem has no mount option, so `capsem/mount.conf` makes its service
-start VMs through `capsem/capsem-process-mount`.
-
-On macOS the menu works, but a new VM starts without the folder: the mount relies
-on Linux mount namespaces. Copy files with `capsem cp FILE NAME:FILE` and back.
-
 Press `prefix a o` to turn litty off or on. Off stops its daemon, shows
 `litty:off` in the status bar, and lasts across config reloads and tmux
 restarts until you press it again.
+
+## capsem VMs
+
+[capsem](https://capsem.org) runs coding agents in virtual machines. `prefix v`
+opens a menu to start a VM with Claude Code, Codex, Antigravity, or no agent,
+and to open or delete existing ones. Each VM gets its own tmux window.
+
+| Key | Action |
+| --- | --- |
+| `Alt-q` | Close the view. The VM and its agent keep running. |
+| `Alt-t` | Stop the VM and keep its files. Opening it from the menu starts it again. |
+| `Alt-?` | Show capsem's other keys |
+
+The status bar shows `vm:N` while N VMs run. A new VM is not signed in to
+Claude or Codex, so sign in inside it. capsem gives each VM up to 12 GB of
+memory by default.
+
+### Your project in the VM
+
+On Linux, a new VM gets the folder of the current pane mounted live at
+`/workspace/FOLDER`, and the agent starts there. These are your real files, not
+a copy. Deleting the VM keeps them.
+
+- The agent works without asking. It can change or delete anything in that
+  folder, `.git` included, so commit and push first. Git hooks and scripts it
+  changes run outside the VM when you use them.
+- It can read secrets in that folder, such as `.env` files, and the VM has
+  internet access.
+- Links that lead out of the folder do not work in the VM. For the same reason
+  Git does not work in a linked worktree, whose repository is elsewhere.
+- Your home folder, the folders above it, and capsem's own folder are refused.
+- Working with many small files is much slower than outside the VM.
+
+On macOS a new VM starts without the folder, because the mount relies on Linux
+mount namespaces. Copy files with `capsem cp FILE VM:FILE` and
+`capsem cp VM:FILE FILE`. The menu has been tested only with a simulated macOS.
+
+### Setup on Linux
+
+Install capsem and `bindfs` (`sudo apt install bindfs`), run
+`bash install.sh`, then restart capsem's service. This stops running VMs:
+
+```sh
+systemctl --user daemon-reload && systemctl --user restart capsem
+```
+
+### How the mount works
+
+capsem has no mount option. `mount.conf` is a systemd drop-in that makes the
+capsem service start each VM through `capsem-process-mount`, using the
+service's own `--process-binary` option; capsem itself is not patched. Deleting
+a VM deletes its workspace, so the folder is mounted twice in the same place:
+only the VM process sees the folder itself, and every other program, including
+the capsem service, sees a `bindfs` view that refuses to delete or rename.
+`~/.capsem/tmux/` records which VM has which folder.
+
+This was built for capsem 0.7.2 and an update can break it:
+
+- **"The folder was not mounted" or "Its folder is not mounted":** run the two
+  commands above. If that does not help, compare the last line of `mount.conf`
+  with `ExecStart` in `~/.config/systemd/user/capsem.service`; only
+  `--process-binary` should differ.
+- **`capsem delete` says "Operation not permitted":** the folder was still being
+  unmounted. Run it again.
+- **capsem 0.8.0** does not install over older versions. Its upgrade needs
+  `capsem uninstall`, which deletes every VM.
+
+To remove the mount, delete
+`~/.config/systemd/user/capsem.service.d/mount.conf` and run the two commands
+above. `bash test-capsem-tmux.sh` tests the menu and, when `bindfs` is
+installed, the mount.
 
 ## Vim, Foot, Glow, w3m, brow6el, and lf
 
