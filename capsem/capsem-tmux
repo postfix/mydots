@@ -1,0 +1,161 @@
+#!/bin/sh
+# tmux menu for capsem VMs (https://capsem.org): agents run in their own VM, and
+# the VM keeps running when its tmux window closes. .tmux.conf.local binds it.
+# Usage: capsem-tmux menu CLIENT PANE   the menu: new VMs, and one entry per VM
+#        capsem-tmux delete-menu CLIENT
+#        capsem-tmux new IMAGE PANE     create a VM with PANE's folder mounted live, open it here
+#        capsem-tmux attach ID          start the VM if stopped, open it here
+#        capsem-tmux delete ID CLIENT
+#        capsem-tmux status             " vm:N" for N running VMs, or nothing
+set -u
+capsem=${CAPSEM:-capsem}
+state=${CAPSEM_HOME:-$HOME/.capsem}/tmux # read by capsem-process-mount
+me=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
+
+# "id name status" per VM; name is - when it has none. These end up in tmux
+# commands, so a line with any unexpected character is dropped.
+vms() {
+  printf '%s\n' "$1" | awk '
+    $4 ~ /^[MG]B$/ { name = "-"; state = $2 }
+    $5 ~ /^[MG]B$/ { name = $2; state = $3 }
+    ($4 ~ /^[MG]B$/ || $5 ~ /^[MG]B$/) && $1 ~ /^[0-9a-f-]+$/ && name ~ /^[A-Za-z0-9_-]+$/ && state ~ /^[A-Za-z]+$/ { print $1, name, state }'
+}
+limit() { perl -e 'alarm shift; exec @ARGV or exit 127' "$@"; } # macOS has no timeout
+list() { limit 5 "$capsem" list 2>&1; }
+say() { tmux display-message -c "$client" "capsem: $(printf '%s' "$1" | head -n 1 | tr -cd 'A-Za-z0-9 .,:/_-')"; }
+close() { printf '\nPress Enter to close. '; read -r _; exit 1; }
+view() { # id name: show the VM in this window until Alt+Q or the VM's tab is closed
+  tmux set-option -w -t "$TMUX_PANE" @capsem_vm "$1"
+  tmux rename-window -t "$TMUX_PANE" "vm:$2"
+  "$capsem" shell "$1" || close
+}
+
+case ${1:-} in
+  status)
+    out=$(limit 2 "$capsem" list 2>/dev/null) || exit 0
+    n=$(vms "$out" | grep -c ' Running$')
+    [ "$n" = 0 ] || printf ' vm:%s' "$n"
+    ;;
+
+  menu)
+    client=$2 pane=$3
+    out=$(list) || { say "${out:-not available, is it installed?}"; exit 0; }
+    set -- -c "$client" -x C -y C -T ' capsem ' \
+      'New Claude Code VM' c "new-window -n vm:new \"$me new claude-code $pane\"" \
+      'New Codex VM' x "new-window -n vm:new \"$me new codex-cli $pane\"" \
+      'New Antigravity VM' a "new-window -n vm:new \"$me new agy $pane\"" \
+      'New VM without an agent' d "new-window -n vm:new \"$me new dev $pane\""
+    rows=$(vms "$out") windows=$(tmux list-windows -a -F '#{@capsem_vm} #{window_id}')
+    if [ -n "$rows" ]; then
+      set -- "$@" ''
+      key=0
+      while read -r id name state; do
+        case $name in -*) name=${id%%-*} ;; esac # tmux would read -name as an option
+        key=$((key + 1))
+        window=$(printf '%s\n' "$windows" | sed -n "s/^$id //p" | head -n 1)
+        if [ -n "$window" ]; then open="switch-client -t $window"; else open="new-window -n vm:$name \"$me attach $id\""; fi
+        state=$(printf '%s' "$state" | tr 'A-Z' 'a-z')
+        set -- "$@" "$name ($state)" "$([ $key -gt 9 ] || echo $key)" "$open"
+      done <<EOF
+$rows
+EOF
+      set -- "$@" '' 'Delete a VM...' D "run-shell -b \"$me delete-menu $client\""
+    fi
+    tmux display-menu "$@"
+    ;;
+
+  delete-menu)
+    client=$2
+    out=$(list) || { say "$out"; exit 0; }
+    rows=$(vms "$out")
+    [ -n "$rows" ] || exit 0
+    set -- -c "$client" -x C -y C -T ' delete a VM '
+    while read -r id name state; do
+      case $name in -*) name=${id%%-*} ;; esac # tmux would read -name as an option
+      set -- "$@" "$name" '' "confirm-before -p \"Delete VM $name ? Your project folder is kept. (y/n)\" \"run-shell -b '$me delete $id $client'\""
+    done <<EOF
+$rows
+EOF
+    tmux display-menu "$@"
+    ;;
+
+  delete)
+    client=$3
+    # refused for a moment after the VM stops, until its folder is unmounted
+    for wait in 0.5 1 2 ''; do
+      if out=$("$capsem" delete "$2" 2>&1); then rm -f "$state/$2"; say 'VM deleted'; exit 0; fi
+      [ -z "$wait" ] || sleep "$wait"
+    done
+    say "$out"
+    ;;
+
+  new)
+    image=$2
+    project=$(tmux display-message -p -t "$3" '#{pane_current_path}')
+    [ -n "$project" ] || { echo 'That pane is gone.'; close; }
+    [ "$(printf '%s' "$project" | wc -l)" -eq 0 ] || { echo 'The folder path has a line break in it.'; close; }
+    project=$(cd "$project" && pwd -P) || close
+    linux=''; [ "$(uname -s)" != Linux ] || linux=1 # capsem-process-mount needs mount namespaces
+    [ -z "$linux" ] || command -v bindfs > /dev/null || { echo 'bindfs is missing: sudo apt install bindfs'; close; }
+    # home and its parents hold your keys, and capsem's own files
+    home=$(cd "$HOME" && pwd -P)
+    case $home/ in "${project%/}"/*) no=1 ;; *) no='' ;; esac
+    mkdir -p "$state/pending" && own=$(cd "$state/.." && pwd -P) || close
+    case $project/ in "$own"/*) no=1 ;; esac
+    [ -z "$linux" ] || [ -z "$no" ] || { echo "$project is not a project folder: cd into one first."; close; }
+    folder=$(basename "$project" | tr -cs 'A-Za-z0-9_\n' '-' | sed 's/^-*//; s/-*$//')
+    taken=$(vms "$(list)" | cut -d' ' -f2)
+    folder=${folder:-project}
+    [ "$folder" != capsem ] || folder=capsem-project # capsem keeps its own files there
+    name=$folder n=2
+    while printf '%s\n' "$taken" | grep -qx "$name"; do name=$folder-$n n=$((n + 1)); done
+    suggestion=$name
+    if [ -n "$linux" ]; then
+      printf 'New %s VM. It can read, change and delete everything in\n%s\n' "$image" "$project"
+    else
+      printf 'New %s VM, WITHOUT your folder: mounting it works only on Linux.\nCopy files with: capsem cp FILE NAME:FILE\n' "$image"
+    fi
+    while :; do
+      printf 'Name [%s]: ' "$suggestion"
+      read -r name || exit 1
+      name=${name:-$suggestion}
+      case $name in -*|*[!A-Za-z0-9_-]*) echo 'Use only letters, digits, - and _, not starting with -.' ;; *) break ;; esac
+    done
+    echo 'Starting. The first VM of a kind downloads its image, which can take minutes.'
+    if [ -n "$linux" ]; then
+      case $image in claude-code) agent=claude ;; codex-cli) agent=codex ;; dev) agent=bash ;; *) agent=$image ;; esac
+      record=$state/pending/$name # the third line tells whether its writer still runs
+      [ ! -e "$record" ] || kill -0 "$(sed -n 3p "$record")" 2>/dev/null || rm -f "$record"
+      (set -C; printf '%s\n' "$project" "$folder" $$ > "$record") 2>/dev/null || { echo "A VM named $name is being created already."; close; }
+      "$capsem" create -n "$name" --image "$image" sh -c 'cd "/workspace/$1" && exec "$2"' sh "$folder" "$agent" || { rm -f "$record"; close; }
+      if [ -e "$record" ]; then
+        rm -f "$record"
+        echo 'The folder was not mounted: capsem does not use capsem-process-mount yet. Delete this VM, then run:'
+        echo 'systemctl --user daemon-reload && systemctl --user restart capsem'
+        close
+      fi
+    else
+      "$capsem" create -n "$name" --image "$image" || close
+    fi
+    id=$(vms "$(list)" | awk -v name="$name" '$2 == name { print $1 }')
+    view "${id:-$name}" "$name"
+    ;;
+
+  attach)
+    row=$(vms "$(list)" | grep "^$2 ") || { echo 'This VM no longer exists.'; close; }
+    name=${row#* } name=${name%% *}
+    [ "$name" != - ] || name=${2%%-*}
+    case $row in
+      *' Running') ;;
+      *) echo "Starting $name..."; "$capsem" resume "$2" </dev/null || close ;;
+    esac
+    if [ -f "$state/$2" ] && ! grep -q "/$2/guest/workspace/" "/proc/mounts"; then
+      echo "Its folder is not mounted: $(head -n 1 "$state/$2")"
+      echo 'Not opening it. Stop the VM and check: systemctl --user cat capsem'
+      close
+    fi
+    view "$2" "$name"
+    ;;
+
+  *) sed -n '4,9s/^# //p' "$0" >&2; exit 2 ;;
+esac

@@ -108,7 +108,7 @@ logged() { grep -qxF -- "$1" "$log" 2>/dev/null; }
 deps WAYLAND_DISPLAY=wayland-0 FAKE_INSTALLED="tmux git" FAKE_UNAVAILABLE="glow lf"
 check "debian: exits 0"                         '[ "$rc" -eq 0 ]'
 check "debian: refreshes the package lists"     'logged "sudo apt-get update -qq"'
-check "debian: installs what is missing"        'logged "sudo apt-get install -y perl less lsof jq python3 sysstat lm-sensors vim file w3m libsixel-bin chafa neomutt xclip xsel libsecret-tools foot fonts-ubuntu fonts-noto-color-emoji fonts-cantarell bubblewrap"'
+check "debian: installs what is missing"        'logged "sudo apt-get install -y perl less lsof jq python3 sysstat lm-sensors vim file w3m libsixel-bin chafa neomutt xclip xsel libsecret-tools foot fonts-ubuntu fonts-noto-color-emoji fonts-cantarell bubblewrap bindfs"'
 check "debian: lists glow to install by hand"   'grep -q "glow.*charmbracelet/glow" <<< "$out"'
 check "debian: lists lf to install by hand"     'grep -q "lf.*gokcehan/lf" <<< "$out"'
 check "debian: still installs the config"       '[ -f "$sandbox/deps/.tmux.conf" ] && [ -f "$sandbox/deps/.config/foot/foot.ini" ]'

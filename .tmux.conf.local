@@ -276,7 +276,7 @@ tmux_conf_theme_right_separator_sub="|"
 #     - #{username_ssh}
 tmux_conf_theme_status_left=" ❐ #S | ↑#{?uptime_y, #{uptime_y}y,}#{?uptime_d, #{uptime_d}d,}#{?uptime_h, #{uptime_h}h,}#{?uptime_m, #{uptime_m}m,} "
 #tmux_conf_theme_status_left=" ❐ #S | ↑#{?uptime_y, #{uptime_y}y,}#{?uptime_d, #{uptime_d}d,}#{?uptime_h, #{uptime_h}h,}#{?uptime_m, #{uptime_m}m,} | #{pretty_pane_current_path} "
-tmux_conf_theme_status_right=" CPU #{cpu_percentage} #{cpu_temp} , GPU #{gpu_percentage} #{gpu_temp} , #{prefix}#{mouse}#{?#{e|>:#{session_attached},#{?@litty_cc,2,1}},⚇ ,}#{synchronized}#{?battery_status, #{battery_status},}#{?battery_bar, #{battery_bar},}#{?battery_percentage, #{battery_percentage},} , #(~/.local/bin/litty status) , %R , %d %b | #{username}#{root} | #{hostname} "
+tmux_conf_theme_status_right=" CPU #{cpu_percentage} #{cpu_temp} , GPU #{gpu_percentage} #{gpu_temp} , #{prefix}#{mouse}#{?#{e|>:#{session_attached},#{?@litty_cc,2,1}},⚇ ,}#{synchronized}#{?battery_status, #{battery_status},}#{?battery_bar, #{battery_bar},}#{?battery_percentage, #{battery_percentage},} , #(~/.local/bin/litty status)#(~/.local/bin/capsem-tmux status 2>/dev/null) , %R , %d %b | #{username}#{root} | #{hostname} "
 
 # status left style
 tmux_conf_theme_status_left_fg="$tmux_conf_theme_colour_6,$tmux_conf_theme_colour_7,$tmux_conf_theme_colour_8"
@@ -453,6 +453,10 @@ bind -n C-MouseDown1Pane run -b "cut -c3- \"\$TMUX_CONF_LOCAL\" | sh -s _doc_ope
 # directory, one column; ~/.config/lf/lfrc (lf/lfrc in mydots) sets the mouse keys
 bind f display-popup -d "#{pane_current_path}" -w 60% -h 80% -E lf
 bind -n C-MouseDown3Pane display-popup -d "#{pane_current_path}" -w 60% -h 80% -E lf
+
+# <prefix> v: menu of capsem VMs, to run an agent in its own VM (capsem/capsem-tmux
+# in mydots); the status line shows vm:N while N of them run
+bind v run-shell -b "~/.local/bin/capsem-tmux menu '#{client_name}' '#{pane_id}'"
 
 # copy-mode search highlights in the same palette (tmux defaults are cyan / magenta)
 set -gw copy-mode-match-style "fg=#cdd6f4,bg=#45475a"

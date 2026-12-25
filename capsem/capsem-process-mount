@@ -1,0 +1,55 @@
+#!/bin/bash
+# Starts a capsem VM process with a project folder mounted live in its workspace
+# (capsem has no option for it). capsem/mount.conf makes the capsem service run
+# this instead of capsem-process; capsem-tmux records which VM gets which folder.
+#
+# Two mounts on the same spot, because deleting a VM deletes its workspace:
+# - everyone, so also the capsem service, sees a bindfs view that refuses to
+#   delete or rename; the service needs a view to set file modes for the VM
+# - only this VM process, in its own mount namespace, sees the folder itself
+set -u
+process=${CAPSEM_PROCESS:-/usr/bin/capsem-process}
+# the service passes HOME and CAPSEM_HOME on, but not XDG_STATE_HOME
+state=${CAPSEM_HOME:-$HOME/.capsem}/tmux
+name='' id='' dir='' args=("$@")
+for ((i = 0; i < $#; i++)); do
+  case ${args[i]} in
+    --vm-name) name=${args[++i]-} ;;
+    --vm-name=*) name=${args[i]#*=} ;;
+    --id) id=${args[++i]-} ;;
+    --id=*) id=${args[i]#*=} ;;
+    --session-dir) dir=${args[++i]-} ;;
+    --session-dir=*) dir=${args[i]#*=} ;;
+  esac
+done
+fail() { echo "capsem-process-mount: $1" >&2; exit 1; }
+
+# A record is three lines: project, folder name in the VM, PID of the capsem-tmux
+# creating the VM. Claimed by ID on the first start and only while that PID runs,
+# so neither a later VM of the same name nor one made elsewhere gets the folder.
+case $name$id in */*) fail "bad VM name or ID" ;; esac
+if [ -n "$name" ] && [ -n "$id" ] && [ ! -e "$state/$id" ] && [ -f "$state/pending/$name" ]; then
+  owner=$(sed -n 3p "$state/pending/$name")
+  [ -z "$owner" ] || ! kill -0 "$owner" 2>/dev/null || mv "$state/pending/$name" "$state/$id"
+fi
+[ -n "$id" ] && [ -f "$state/$id" ] || exec "$process" "$@"
+{ IFS= read -r project && IFS= read -r folder; } < "$state/$id" || fail "cannot read $state/$id"
+# Another VM may share a parent of this project and put a link in its place. Both
+# mounts below use "." so that they get the folder checked here.
+cd "$project" && [ "$(pwd -P)" = "$project" ] || fail "$project is gone or leads elsewhere"
+case $folder in ''|.*|*/*) fail "bad folder name $folder" ;; esac
+
+workspace=$dir/guest/workspace at=$dir/guest/workspace/$folder
+# the VM can write its workspace: never follow a link it left there
+[ ! -L "$dir/guest" ] && [ ! -L "$workspace" ] || fail "$workspace is a link"
+fusermount3 -uz "$at" 2>/dev/null
+[ ! -L "$at" ] || fail "$at is a link"
+mkdir -p "$at" || exit 1
+bindfs --no-allow-other --delete-deny --rename-deny . "$at" && mountpoint -q "$at" || fail "cannot mount $project"
+# soon: capsem cannot delete a VM while its folder is mounted
+(tail -s 0.05 --pid=$$ -f /dev/null; fusermount3 -uz "$at") > /dev/null 2>&1 < /dev/null &
+
+# exec all the way: capsem requires its service to be the direct parent
+exec unshare --user --map-current-user --mount --keep-caps -- /bin/sh -ec '
+  mount --bind . "$1"; shift; cd /
+  exec setpriv --ambient-caps=-all --inh-caps=-all -- "$@"' sh "$at" "$process" "$@"

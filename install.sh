@@ -63,7 +63,7 @@ install_dependencies() {
         return 0
       fi
       pkgs="tmux git perl less lsof jq python3 sysstat lm-sensors vim file glow w3m libsixel-bin chafa lf neomutt"
-      desktop="xclip xsel libsecret-tools foot fonts-ubuntu fonts-noto-color-emoji fonts-cantarell bubblewrap"
+      desktop="xclip xsel libsecret-tools foot fonts-ubuntu fonts-noto-color-emoji fonts-cantarell bubblewrap bindfs"
       if [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]; then
         pkgs="$pkgs $desktop"
       else
@@ -184,6 +184,9 @@ install() {
               "foot/foot.ini:$config/foot/foot.ini:Linux" "glow/glow.yml:$config/glow/glow.yml:Linux" \
               "lf/lfrc:$config/lf/lfrc" "neomutt/neomuttrc:$config/neomutt/neomuttrc" \
               "neomutt/mailcap:$config/neomutt/mailcap" "neomutt/gmail.muttrc:$config/neomutt/gmail.muttrc" \
+              "capsem/capsem-tmux:$HOME/.local/bin/capsem-tmux" \
+              "capsem/capsem-process-mount:$HOME/.local/bin/capsem-process-mount:Linux" \
+              "capsem/mount.conf:$config/systemd/user/capsem.service.d/mount.conf:Linux" \
               "brow6el/brow6el:$HOME/.local/bin/brow6el:Linux" "brow6el/brow6el-update:$HOME/.local/bin/brow6el-update:Linux" \
               "brow6el/brow6el-update.service:$config/systemd/user/brow6el-update.service:Linux" \
               "brow6el/brow6el-update.timer:$config/systemd/user/brow6el-update.timer:Linux"; do
