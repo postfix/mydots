@@ -227,6 +227,46 @@ current remotes and contents. Old non-Git copies of either resurrect plugin
 are backed up before cloning. Bundled plugin updates come from rerunning the
 installer with an updated mydots checkout.
 
+## Power profiles on warhammer
+
+Run [`power-save.py`](power-save.py) from the checkout. It targets the Linux
+host `warhammer` (Ryzen 7950X3D and two RTX 3090s) with fixed PCI addresses.
+It uses Python 3, AMD P-State, systemd's `systemctl`,
+`powerprofilesctl` with power-profiles-daemon, and `nvidia-smi`.
+GPU detachment also requires `modprobe`, `fuser`, and VFIO with idle D3
+enabled and an IOMMU group containing only the second GPU and its audio function.
+
+| Command | Effect |
+| --- | --- |
+| `./power-save.py status` | Show the CPU profile and the second GPU's driver and runtime power state. |
+| `sudo ./power-save.py perf` | Apply the performance CPU profile and enable boost. |
+| `sudo ./power-save.py balanced` | Apply the balanced CPU profile and enable boost. |
+| `sudo ./power-save.py save` | Cap CPU frequency at 2 GHz, disable boost, and set the primary GPU to its minimum supported power limit. |
+| `sudo ./power-save.py detach` | Bind the second GPU and its audio function to VFIO for runtime power saving. |
+| `sudo ./power-save.py attach` | Restore the second GPU's saved driver bindings and runtime power policy. |
+
+The profiles leave the second GPU as it is; use `detach` and `attach` to
+change it. To do both in one command, add `-d` to detach it or `-a` to
+reattach it, as in `sudo ./power-save.py save -d`. Both `perf` and `balanced` restore
+the primary GPU power limit saved by `save`.
+
+Run detach and attach during a maintenance window. Stop GPU, audio, and VFIO
+clients and keep them stopped until the command and any rollback finish.
+The preflight checks for current clients at one point in time. Before
+detaching, disconnect monitors attached to the second GPU. If GNOME is
+using it, log out and run the command from a text console.
+
+Use the checkout with sudo only if everyone who can modify it is trusted as
+root. For delegated sudo access, install a root-owned copy by running
+`sudo install -o root -g root -m 0755 power-save.py /usr/local/sbin/power-save`
+from a trusted checkout. Point the sudo policy at that absolute path in a
+root-controlled directory. The executable uses `/usr/bin/python3` in
+isolated mode.
+
+A profile can change CPU settings even if a later GPU operation fails.
+Recovery state lives in the private, root-owned `/run/pc-power-saving/`
+directory. Reboot resets the runtime changes and clears that state.
+
 ## Customize and update
 
 Edit `.tmux.conf.local` for key bindings, colours, status fields, and plugins.

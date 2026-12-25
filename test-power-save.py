@@ -1,3 +1,5 @@
+from contextlib import redirect_stdout
+import io
 import json
 from pathlib import Path
 import runpy
@@ -105,6 +107,25 @@ class PowerSaveTest(unittest.TestCase):
             with self.assertRaisesRegex(self.scope['Unsafe'], 'Unsafe recovery path'):
                 self.scope['main']()
 
+    def test_profiles_leave_the_second_gpu_alone_unless_asked(self):
+        state_dir = self.root / 'recovery'
+        self.scope['STATE'] = state_dir / 'state.json'
+        for profile in ('perf', 'balanced', 'save'):
+            for flags, expected in (([], []), (['-a'], ['attach']), (['-d'], ['detach'])):
+                calls = []
+                with (self.subTest(profile=profile, flags=flags),
+                      patch('sys.argv', [str(SCRIPT), profile, *flags]),
+                      patch('os.geteuid', return_value=0),
+                      patch('os.umask'),
+                      patch.dict('os.environ'),
+                      patch.dict(self.scope, check_state_path=lambda *_, **__: None,
+                                 apply_cpu_profile=lambda _: None,
+                                 gpu_limit_on=lambda _: None, gpu_limit_off=lambda _: None,
+                                 attach_gpu=lambda _: calls.append('attach'),
+                                 detach_gpu=lambda _: calls.append('detach'))):
+                    self.scope['main']()
+                    self.assertEqual(calls, expected)
+
     def make_cpu_tree(self):
         cpu = self.root / 'cpu'
         (cpu / 'amd_pstate').mkdir(parents=True)
@@ -115,7 +136,8 @@ class PowerSaveTest(unittest.TestCase):
         policy.mkdir(parents=True)
         values = {'cpuinfo_min_freq': 416629, 'cpuinfo_max_freq': 5763360,
                   'scaling_min_freq': 416629, 'scaling_max_freq': 5763360,
-                  'scaling_governor': 'powersave', 'energy_performance_preference': 'balance_power'}
+                  'scaling_governor': 'powersave', 'energy_performance_preference': 'balance_power',
+                  'boost': 0}
         for name, value in values.items():
             (policy / name).write_text(f'{value}\n')
         self.scope['CPU'] = cpu
@@ -131,7 +153,41 @@ class PowerSaveTest(unittest.TestCase):
             raise OSError(22, 'Invalid argument')
         if path.name == 'scaling_max_freq' and int(value) < int((policy / 'scaling_min_freq').read_text()):
             raise OSError(22, 'Invalid argument')
+        # A policy's boost is rejected, whatever the value, while the global switch is off.
+        if path.name == 'boost' and policy.name.startswith('policy') and (policy.parent / 'boost').read_text().strip() == '0':
+            raise OSError(22, 'Invalid argument')
         self.real_write(path, value)
+
+    def kernel_like_powerprofilesctl(self, policy):
+        # Mirror power-profiles-daemon: setting a profile writes boost to every policy.
+        current = {}
+
+        def run(*args):
+            if args[1:] == ('get',):
+                return current['profile']
+            if args[1] == 'set':
+                self.kernel_like_write(policy / 'boost', '0' if args[2] == 'power-saver' else '1')
+                current['profile'] = args[2]
+            return ''
+        return run
+
+    def test_profiles_apply_and_leave_the_daemon_usable_after_save_disabled_boost(self):
+        policy = self.make_cpu_tree()
+        self.real_write = self.scope['write']
+        run = self.kernel_like_powerprofilesctl(policy)
+        with patch.dict(self.scope, write=self.kernel_like_write, run=run):
+            for command, boost in (('save', '0'), ('save', '0'), ('perf', '1'), ('save', '0'), ('balanced', '1')):
+                self.scope['apply_cpu_profile'](command)
+                self.assertEqual((policy / 'boost').read_text().strip(), boost)
+                run('powerprofilesctl', 'set', 'balanced')  # GNOME's power menu does this.
+
+    def test_status_reports_policy_boost_not_the_global_switch(self):
+        self.make_cpu_tree()
+        (self.scope['CPU'] / 'cpufreq/boost').write_text('1\n')
+        output = io.StringIO()
+        with patch.dict(self.scope, run=lambda *_: 'power-saver', FUNCTIONS={}), redirect_stdout(output):
+            self.scope['status']()
+        self.assertIn('CPU boost: off', output.getvalue())
 
     def test_performance_profile_pins_the_minimum_to_the_maximum_frequency(self):
         policy = self.make_cpu_tree()

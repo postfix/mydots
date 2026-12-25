@@ -118,11 +118,16 @@ def apply_cpu_profile(command):
     active_policies = policies()
     if not active_policies:
         raise Unsafe('No CPU policies available in active AMD P-State mode.')
+    # While the global switch is off, the kernel rejects every per-policy boost write with EINVAL, and
+    # power-profiles-daemon makes one on each profile change. Keep it on and control boost per policy.
+    write(boost, '1')
     run('powerprofilesctl', 'set', profile)
-    write(boost, boost_value)
 
-    expected = {mode: 'active', boost: boost_value}
+    expected = {mode: 'active', boost: '1'}
     for policy in active_policies:
+        # Boost comes first because it changes cpuinfo_max_freq.
+        write(policy / 'boost', boost_value)
+        expected[policy / 'boost'] = boost_value
         minimum = read(policy / 'cpuinfo_min_freq')
         maximum = int(read(policy / 'cpuinfo_max_freq'))
         if command == 'save':
@@ -294,7 +299,10 @@ def attach_gpu(state):
 
 def status():
     print('CPU driver mode:', read(CPU / 'amd_pstate/status'))
-    print('CPU boost:', read(CPU / 'cpufreq/boost'))
+    boosts = {read(p / 'boost') for p in policies()}
+    print('CPU boost:', {'0': 'off', '1': 'on'}.get(boosts.pop(), 'unknown') if len(boosts) == 1 else 'mixed')
+    if read(CPU / 'cpufreq/boost') == '0':
+        print('Global boost switch is off: power profile changes fail until a profile is applied with this script.')
     settings = {(read(p / 'scaling_governor'), read(p / 'scaling_min_freq'),
                  read(p / 'scaling_max_freq'), read(p / 'energy_performance_preference')
                  if (p / 'energy_performance_preference').exists() else 'unavailable') for p in policies()}
@@ -316,7 +324,7 @@ def main():
     gpu.add_argument('-a', action='store_const', const='attach', dest='gpu',
                      help='attach the second GPU when applying a profile')
     gpu.add_argument('-d', action='store_const', const='detach', dest='gpu',
-                     help='detach the second GPU when applying a profile (default)')
+                     help='detach the second GPU when applying a profile')
     args = parser.parse_args()
     if args.gpu and args.command not in profiles:
         parser.error('-a and -d require a power profile.')
@@ -343,7 +351,8 @@ def main():
             apply_cpu_profile(args.command)
             limit = gpu_limit_on if args.command == 'save' else gpu_limit_off
             errors = []
-            for action in (limit, actions[args.gpu or 'detach']):
+            # Profiles leave the second GPU alone unless -a or -d asks otherwise.
+            for action in (limit, *([actions[args.gpu]] if args.gpu else [])):
                 try:
                     action(state)
                 except (Unsafe, OSError, ValueError, subprocess.SubprocessError) as exc:
