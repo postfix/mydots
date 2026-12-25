@@ -94,6 +94,10 @@ rules from `~/.config/litty/litty.tmux` and runs
 shows `⚑`. The `⚇` mark indicates multiple attached clients and excludes
 litty's control-mode client.
 
+Press `prefix a o` to turn litty off or on. Off stops its daemon, shows
+`litty:off` in the status bar, and lasts across config reloads and tmux
+restarts until you press it again.
+
 ## Vim, Foot, Glow, w3m, brow6el, and lf
 
 - **Vim** uses built-in features for syntax highlighting, line numbers, smart
